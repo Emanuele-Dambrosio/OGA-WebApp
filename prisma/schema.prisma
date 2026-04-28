@@ -1,0 +1,93 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum TableSection {
+  FONTI
+  IMPIEGHI
+}
+
+model TemplateNode {
+  id        String        @id @default(cuid())
+  label     String
+  code      String
+  sortOrder Int
+  section   TableSection
+  parentId  String?
+  parent    TemplateNode? @relation("TemplateNodeTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  TemplateNode[] @relation("TemplateNodeTree")
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@unique([section, code])
+  @@index([section, sortOrder])
+  @@index([parentId])
+}
+
+model Exercise {
+  id           String        @id @default(cuid())
+  title        String
+  notes        String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  nodes        ExerciseNode[]
+  transactions Transaction[]
+}
+
+model ExerciseNode {
+  id          String         @id @default(cuid())
+  exerciseId  String
+  label       String
+  code        String
+  sortOrder   Int
+  section     TableSection
+  templateId  String?
+  parentId    String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  exercise    Exercise       @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  parent      ExerciseNode?  @relation("ExerciseNodeTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children    ExerciseNode[] @relation("ExerciseNodeTree")
+  allocations TransactionAllocation[]
+
+  @@unique([exerciseId, section, code])
+  @@index([exerciseId, section, sortOrder])
+  @@index([parentId])
+}
+
+model Transaction {
+  id          String                @id @default(cuid())
+  exerciseId  String
+  sequence    Int
+  date        DateTime
+  description String
+  amountCents Int
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  exercise    Exercise              @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  allocations TransactionAllocation[]
+
+  @@index([exerciseId, sequence])
+}
+
+model TransactionAllocation {
+  id            String       @id @default(cuid())
+  transactionId String
+  nodeId        String
+  amountCents   Int
+  createdAt     DateTime     @default(now())
+  transaction   Transaction  @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  node          ExerciseNode @relation(fields: [nodeId], references: [id], onDelete: Restrict)
+
+  @@index([transactionId])
+  @@index([nodeId])
+}

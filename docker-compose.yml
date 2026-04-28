@@ -1,0 +1,14 @@
+services:
+  tavola-valori:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: "file:/app/data/app.db"
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes:
+      - tavola-valori-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  tavola-valori-data:

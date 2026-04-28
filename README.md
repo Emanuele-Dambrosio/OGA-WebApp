@@ -1,36 +1,174 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Tavola Valori OGA
 
-## Getting Started
+Web app per costruire e gestire esercizi sulla tavola valori, con sezioni Fonti e Impieghi, categorie personalizzabili e movimenti collegati alle voci della tabella.
 
-First, run the development server:
+L'applicazione usa Next.js, React, Prisma e SQLite. Non richiede servizi esterni: il database viene creato in locale.
+
+## Avvio Rapido Con Docker
+
+È il modo più semplice per usare l'app senza installare Node.js o compilatori sul proprio computer.
+
+Prerequisito: Docker installato.
+
+```bash
+docker compose up --build
+```
+
+Poi apri:
+
+```text
+http://localhost:3000
+```
+
+Il database SQLite viene salvato in un volume Docker chiamato `tavola-valori-data`, quindi i dati restano disponibili anche dopo il riavvio del container.
+
+Per fermare l'app:
+
+```bash
+docker compose down
+```
+
+Per eliminare anche i dati locali creati da Docker:
+
+```bash
+docker compose down -v
+```
+
+## Sviluppo Locale
+
+Prerequisiti:
+
+- Node.js 22 o superiore
+- npm
+
+Installa le dipendenze:
+
+```bash
+npm install
+```
+
+Crea il file `.env` partendo dall'esempio:
+
+```bash
+cp .env.example .env
+```
+
+Prepara Prisma e inizializza il database SQLite:
+
+```bash
+npm run setup
+```
+
+Avvia il server di sviluppo:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Apri:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```text
+http://localhost:3000
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Database E Dati Iniziali
 
-## Learn More
+Il database locale usa SQLite. Di default, `.env.example` configura:
 
-To learn more about Next.js, take a look at the following resources:
+```env
+DATABASE_URL="file:./dev.db"
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Il file `dev.db` non va pubblicato su GitHub. I dati base della tavola valori sono versionati nel seed Prisma, dentro `prisma/seed.ts`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Quando esegui:
 
-## Deploy on Vercel
+```bash
+npm run setup
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+vengono eseguiti:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+prisma generate
+prisma db push
+prisma db seed
+```
+
+Il seed è idempotente: può essere rilanciato più volte senza duplicare le categorie modello.
+
+## Script Disponibili
+
+```bash
+npm run dev
+```
+
+Avvia l'app in sviluppo.
+
+```bash
+npm run build
+```
+
+Compila l'app per produzione.
+
+```bash
+npm start
+```
+
+Avvia la build di produzione già compilata.
+
+```bash
+npm run lint
+```
+
+Esegue ESLint.
+
+```bash
+npm run setup
+```
+
+Genera Prisma, applica lo schema SQLite e carica i dati iniziali.
+
+```bash
+npm run db:push
+```
+
+Applica lo schema Prisma al database configurato.
+
+```bash
+npm run db:seed
+```
+
+Carica o sincronizza i dati iniziali.
+
+## Pubblicazione Su GitHub
+
+Prima di pubblicare:
+
+```bash
+npm run lint
+npm run build
+```
+
+Non committare file `.env` o database SQLite locali. Sono già ignorati da `.gitignore`.
+
+File utili da includere nel repository:
+
+- `.env.example`
+- `Dockerfile`
+- `docker-compose.yml`
+- `.dockerignore`
+- `prisma/schema.prisma`
+- `prisma/seed.ts`
+
+## Risoluzione Problemi
+
+Se compare l'errore `DATABASE_URL non configurato.`, controlla di avere creato `.env` oppure di aver impostato la variabile `DATABASE_URL`.
+
+Se `npm install` fallisce su `better-sqlite3`, usa Docker oppure verifica di avere una toolchain di compilazione installata. Su macOS può essere necessario installare gli strumenti da riga di comando di Xcode.
+
+Se vuoi ripartire da zero in locale, elimina `dev.db` e rilancia:
+
+```bash
+npm run setup
+```
