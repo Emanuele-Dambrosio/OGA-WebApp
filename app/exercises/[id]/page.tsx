@@ -8,6 +8,8 @@ import { db } from "@/lib/db";
 import { formatDate } from "@/lib/format";
 import { sortValueNodes } from "@/lib/value-table";
 
+export const dynamic = "force-dynamic";
+
 export default async function ExerciseOverviewPage(props: PageProps<"/exercises/[id]">) {
   const { id } = await props.params;
   const searchParams = await props.searchParams;

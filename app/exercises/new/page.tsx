@@ -3,6 +3,8 @@ import { NewExerciseForm } from "@/components/new-exercise-form";
 import { PageShell } from "@/components/page-shell";
 import { db } from "@/lib/db";
 
+export const dynamic = "force-dynamic";
+
 export default async function NewExercisePage() {
   const templateCount = await db.templateNode.count();
 

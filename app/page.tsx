@@ -2,6 +2,8 @@ import Link from "next/link";
 import { CreateExerciseModal } from "@/components/create-exercise-modal";
 import { db } from "@/lib/db";
 
+export const dynamic = "force-dynamic";
+
 export default async function Home() {
   const exercises = await db.exercise.findMany({
     orderBy: { createdAt: "desc" },

@@ -5,6 +5,8 @@ import { PageShell } from "@/components/page-shell";
 import { db } from "@/lib/db";
 import { sortValueNodes } from "@/lib/value-table";
 
+export const dynamic = "force-dynamic";
+
 export default async function ExerciseTablePage(props: PageProps<"/exercises/[id]/table">) {
   const { id } = await props.params;
 

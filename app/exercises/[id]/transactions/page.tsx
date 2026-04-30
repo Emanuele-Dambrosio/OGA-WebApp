@@ -5,6 +5,8 @@ import { TransactionManager } from "@/components/transaction-manager";
 import { db } from "@/lib/db";
 import { sortValueNodes } from "@/lib/value-table";
 
+export const dynamic = "force-dynamic";
+
 export default async function ExerciseTransactionsPage(
   props: PageProps<"/exercises/[id]/transactions">,
 ) {

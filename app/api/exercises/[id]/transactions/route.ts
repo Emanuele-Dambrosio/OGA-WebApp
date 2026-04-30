@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { jsonError } from "@/lib/http";
 import { getLeafNodeIds } from "@/lib/value-table";
 import { transactionPayloadSchema } from "@/lib/validators";
+import type { ExerciseNode } from "@prisma/client";
 
 async function getExerciseNodes(exerciseId: string) {
   const exercise = await db.exercise.findUnique({
@@ -61,10 +62,11 @@ export async function POST(
     return jsonError("Inserisci almeno una categoria per la transazione.");
   }
 
-  const nodeById = new Map(exercise.nodes.map((node) => [node.id, node]));
+  const exerciseNodes: ExerciseNode[] = exercise.nodes;
+  const nodeById = new Map(exerciseNodes.map((node) => [node.id, node]));
   const allowedLeafIdsBySection = {
-    FONTI: new Set(getLeafNodeIds(exercise.nodes, "FONTI")),
-    IMPIEGHI: new Set(getLeafNodeIds(exercise.nodes, "IMPIEGHI")),
+    FONTI: new Set(getLeafNodeIds(exerciseNodes, "FONTI")),
+    IMPIEGHI: new Set(getLeafNodeIds(exerciseNodes, "IMPIEGHI")),
   };
 
   const validateAllocations = (

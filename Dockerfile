@@ -13,6 +13,9 @@ FROM deps AS builder
 
 WORKDIR /app
 
+ENV DATABASE_URL=file:/tmp/build.db
+ENV NEXT_TELEMETRY_DISABLED=1
+
 COPY . .
 RUN npm run build
 
