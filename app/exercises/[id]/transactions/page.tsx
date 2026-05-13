@@ -85,6 +85,7 @@ export default async function ExerciseTransactionsPage(
       }
     >
       <TransactionManager
+        key={openComposer ? "new-tx" : "tx-list"}
         exerciseId={exercise.id}
         initialNodes={initialNodes}
         initialTransactions={initialTransactions}

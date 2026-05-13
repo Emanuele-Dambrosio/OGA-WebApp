@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TableSection } from "@prisma/client";
 import {
   formatCentsForInput,
@@ -10,7 +10,14 @@ import {
   toCents,
   toDateTimeLocalValue,
 } from "@/lib/format";
-import { buildSnapshots, getLeafNodeIds, sortValueNodes } from "@/lib/value-table";
+import {
+  buildSnapshots,
+  buildValueTree,
+  getLeafNodeIds,
+  sortValueNodes,
+  type ValueNode,
+  type ValueTreeNode,
+} from "@/lib/value-table";
 
 type ExerciseNodeRecord = {
   id: string;
@@ -40,26 +47,62 @@ type TransactionRecord = {
   }>;
 };
 
-type AllocationFormRow = {
-  nodeId: string;
-  amount: string;
-};
-
 type TransactionFormState = {
   date: string;
   description: string;
   amount: string;
-  fontiAllocations: AllocationFormRow[];
-  impieghiAllocations: AllocationFormRow[];
+  /** Importi di ripartizione per categorie foglia (id nodo → stringa formattata). */
+  fontiLeafAmounts: Record<string, string>;
+  impieghiLeafAmounts: Record<string, string>;
 };
 
 const emptyTransactionForm = (): TransactionFormState => ({
   date: toDateTimeLocalValue(new Date()),
   description: "",
   amount: "",
-  fontiAllocations: [{ nodeId: "", amount: "" }],
-  impieghiAllocations: [{ nodeId: "", amount: "" }],
+  fontiLeafAmounts: {},
+  impieghiLeafAmounts: {},
 });
+
+function collectParentIdsForTree(roots: ValueTreeNode<ValueNode>[]) {
+  const set = new Set<string>();
+  const walk = (n: ValueTreeNode<ValueNode>) => {
+    if (n.children.length > 0) {
+      set.add(n.id);
+      for (const child of n.children) {
+        walk(child);
+      }
+    }
+  };
+  for (const n of roots) {
+    walk(n);
+  }
+  return set;
+}
+
+function flattenVisibleTree(roots: ValueTreeNode<ValueNode>[], expandedIds: Set<string>) {
+  const rows: ValueTreeNode<ValueNode>[] = [];
+  const walk = (n: ValueTreeNode<ValueNode>) => {
+    rows.push(n);
+    if (n.children.length > 0 && expandedIds.has(n.id)) {
+      for (const child of n.children) {
+        walk(child);
+      }
+    }
+  };
+  for (const root of roots) {
+    walk(root);
+  }
+  return rows;
+}
+
+function macroCategoryCode(code: string) {
+  return code.split(".")[0] ?? code;
+}
+
+function isMacroBoundaryDashedTop(prevMacro: string | null, currMacro: string) {
+  return (prevMacro === "4" && currMacro === "5") || (prevMacro === "9" && currMacro === "10");
+}
 
 export function TransactionManager({
   exerciseId,
@@ -78,7 +121,7 @@ export function TransactionManager({
   const [transactions, setTransactions] = useState(initialTransactions);
   const [form, setForm] = useState<TransactionFormState>(emptyTransactionForm);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(initialOpenModal);
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -100,18 +143,31 @@ export function TransactionManager({
     [leafIdsBySection, sortedNodes],
   );
 
+  const treeBySection = useMemo(
+    () => ({
+      FONTI: buildValueTree(sortedNodes.filter((node) => node.section === "FONTI")),
+      IMPIEGHI: buildValueTree(sortedNodes.filter((node) => node.section === "IMPIEGHI")),
+    }),
+    [sortedNodes],
+  );
+
+  const [expandedIdsBySection, setExpandedIdsBySection] = useState(() => ({
+    FONTI: collectParentIdsForTree(treeBySection.FONTI),
+    IMPIEGHI: collectParentIdsForTree(treeBySection.IMPIEGHI),
+  }));
+
   const totals = useMemo(
     () => ({
-      FONTI: form.fontiAllocations.reduce((sum, allocation) => {
-        const cents = toCents(allocation.amount);
+      FONTI: leafOptionsBySection.FONTI.reduce((sum, node) => {
+        const cents = toCents(form.fontiLeafAmounts[node.id] ?? "");
         return sum + (Number.isNaN(cents) ? 0 : cents);
       }, 0),
-      IMPIEGHI: form.impieghiAllocations.reduce((sum, allocation) => {
-        const cents = toCents(allocation.amount);
+      IMPIEGHI: leafOptionsBySection.IMPIEGHI.reduce((sum, node) => {
+        const cents = toCents(form.impieghiLeafAmounts[node.id] ?? "");
         return sum + (Number.isNaN(cents) ? 0 : cents);
       }, 0),
     }),
-    [form.fontiAllocations, form.impieghiAllocations],
+    [form.fontiLeafAmounts, form.impieghiLeafAmounts, leafOptionsBySection],
   );
 
   const latestSnapshot = useMemo(() => {
@@ -146,6 +202,37 @@ export function TransactionManager({
     });
   }, [dateSortDirection, transactions]);
 
+  const openCreateModal = useCallback(() => {
+    setForm(emptyTransactionForm());
+    setEditingId(null);
+    setError(null);
+    setExpandedIdsBySection({
+      FONTI: collectParentIdsForTree(treeBySection.FONTI),
+      IMPIEGHI: collectParentIdsForTree(treeBySection.IMPIEGHI),
+    });
+    setIsModalOpen(true);
+  }, [treeBySection]);
+
+  function resetForm() {
+    setForm(emptyTransactionForm());
+    setEditingId(null);
+    setError(null);
+    setIsModalOpen(false);
+    setExpandedIdsBySection({ FONTI: new Set(), IMPIEGHI: new Set() });
+  }
+
+  function toggleExpandSection(section: TableSection, nodeId: string) {
+    setExpandedIdsBySection((prev) => {
+      const nextSet = new Set(prev[section]);
+      if (nextSet.has(nodeId)) {
+        nextSet.delete(nodeId);
+      } else {
+        nextSet.add(nodeId);
+      }
+      return { ...prev, [section]: nextSet };
+    });
+  }
+
   useEffect(() => {
     if (!isModalOpen) {
       return;
@@ -158,26 +245,6 @@ export function TransactionManager({
       document.body.style.overflow = previousOverflow;
     };
   }, [isModalOpen]);
-
-  useEffect(() => {
-    if (initialOpenModal) {
-      openCreateModal();
-    }
-  }, [initialOpenModal]);
-
-  function resetForm() {
-    setForm(emptyTransactionForm());
-    setEditingId(null);
-    setError(null);
-    setIsModalOpen(false);
-  }
-
-  function openCreateModal() {
-    setForm(emptyTransactionForm());
-    setEditingId(null);
-    setError(null);
-    setIsModalOpen(true);
-  }
 
   async function refreshTransactions() {
     const response = await fetch(`/api/exercises/${exerciseId}/transactions`);
@@ -194,41 +261,74 @@ export function TransactionManager({
     setTransactions(payload.transactions);
   }
 
-  function updateAllocation(
+  function updateLeafAmount(section: TableSection, nodeId: string, value: string) {
+    setForm((current) =>
+      section === "FONTI"
+        ? {
+            ...current,
+            fontiLeafAmounts: {
+              ...current.fontiLeafAmounts,
+              [nodeId]: formatCurrencyInput(value),
+            },
+          }
+        : {
+            ...current,
+            impieghiLeafAmounts: {
+              ...current.impieghiLeafAmounts,
+              [nodeId]: formatCurrencyInput(value),
+            },
+          },
+    );
+  }
+
+  function parseLeafAllocations(
     section: TableSection,
-    index: number,
-    key: keyof AllocationFormRow,
-    value: string,
-  ) {
-    setForm((current) => ({
-      ...current,
-      [section === "FONTI" ? "fontiAllocations" : "impieghiAllocations"]: (
-        section === "FONTI" ? current.fontiAllocations : current.impieghiAllocations
-      ).map((allocation, allocationIndex) =>
-        allocationIndex === index
-          ? {
-              ...allocation,
-              [key]: key === "amount" ? formatCurrencyInput(value) : value,
-            }
-          : allocation,
-      ),
-    }));
+    map: Record<string, string>,
+  ): { ok: true; allocations: { nodeId: string; amountCents: number }[] } | { ok: false; message: string } {
+    const leafIds = leafIdsBySection[section];
+    const allocations: { nodeId: string; amountCents: number }[] = [];
+
+    for (const node of sortedNodes) {
+      if (!leafIds.has(node.id) || node.section !== section) {
+        continue;
+      }
+      const raw = map[node.id];
+      if (!raw?.trim()) {
+        continue;
+      }
+      const amountCents = toCents(raw);
+      if (Number.isNaN(amountCents)) {
+        return {
+          ok: false,
+          message: `Importo non valido per la voce ${node.code} (${section === "FONTI" ? "Fonti" : "Impieghi"}).`,
+        };
+      }
+      if (amountCents === 0) {
+        continue;
+      }
+      allocations.push({ nodeId: node.id, amountCents });
+    }
+
+    return { ok: true, allocations };
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
 
-    const parseAllocations = (allocations: AllocationFormRow[]) =>
-      allocations
-      .map((allocation) => ({
-        nodeId: allocation.nodeId,
-        amountCents: toCents(allocation.amount),
-      }))
-      .filter((allocation) => allocation.nodeId || !Number.isNaN(allocation.amountCents));
+    const fontiResult = parseLeafAllocations("FONTI", form.fontiLeafAmounts);
+    if (!fontiResult.ok) {
+      setError(fontiResult.message);
+      return;
+    }
+    const impieghiResult = parseLeafAllocations("IMPIEGHI", form.impieghiLeafAmounts);
+    if (!impieghiResult.ok) {
+      setError(impieghiResult.message);
+      return;
+    }
 
-    const fontiAllocations = parseAllocations(form.fontiAllocations);
-    const impieghiAllocations = parseAllocations(form.impieghiAllocations);
+    const fontiAllocations = fontiResult.allocations;
+    const impieghiAllocations = impieghiResult.allocations;
     const amountCents = toCents(form.amount);
 
     if (Number.isNaN(amountCents) || amountCents <= 0) {
@@ -238,15 +338,6 @@ export function TransactionManager({
 
     if (fontiAllocations.length + impieghiAllocations.length === 0) {
       setError("Inserisci almeno una categoria per la transazione.");
-      return;
-    }
-
-    if (
-      [...fontiAllocations, ...impieghiAllocations].some(
-        (allocation) => !allocation.nodeId || Number.isNaN(allocation.amountCents),
-      )
-    ) {
-      setError("Ogni allocazione deve avere sottocategoria e importo validi.");
       return;
     }
 
@@ -330,27 +421,26 @@ export function TransactionManager({
   }
 
   function startEdit(transaction: TransactionRecord) {
-    const fontiAllocations = transaction.allocations
-      .filter((allocation) => allocation.node.section === "FONTI")
-      .map((allocation) => ({
-        nodeId: allocation.nodeId,
-        amount: formatCentsForInput(allocation.amountCents),
-      }));
-    const impieghiAllocations = transaction.allocations
-      .filter((allocation) => allocation.node.section === "IMPIEGHI")
-      .map((allocation) => ({
-        nodeId: allocation.nodeId,
-        amount: formatCentsForInput(allocation.amountCents),
-      }));
+    const fontiLeafAmounts: Record<string, string> = {};
+    for (const allocation of transaction.allocations.filter((a) => a.node.section === "FONTI")) {
+      fontiLeafAmounts[allocation.nodeId] = formatCentsForInput(allocation.amountCents);
+    }
+    const impieghiLeafAmounts: Record<string, string> = {};
+    for (const allocation of transaction.allocations.filter((a) => a.node.section === "IMPIEGHI")) {
+      impieghiLeafAmounts[allocation.nodeId] = formatCentsForInput(allocation.amountCents);
+    }
 
     setEditingId(transaction.id);
     setForm({
       date: toDateTimeLocalValue(transaction.date),
       description: transaction.description,
       amount: formatCentsForInput(transaction.amountCents),
-      fontiAllocations: fontiAllocations.length > 0 ? fontiAllocations : [{ nodeId: "", amount: "" }],
-      impieghiAllocations:
-        impieghiAllocations.length > 0 ? impieghiAllocations : [{ nodeId: "", amount: "" }],
+      fontiLeafAmounts,
+      impieghiLeafAmounts,
+    });
+    setExpandedIdsBySection({
+      FONTI: collectParentIdsForTree(treeBySection.FONTI),
+      IMPIEGHI: collectParentIdsForTree(treeBySection.IMPIEGHI),
     });
     setError(null);
     setIsModalOpen(true);
@@ -613,7 +703,8 @@ export function TransactionManager({
                     {editingId ? "Modifica transazione" : "Nuova transazione"}
                   </h2>
                   <p className="text-sm leading-6 text-slate-600">
-                    Ogni transazione ha un istante, una descrizione e un valore; poi puoi ripartirla su sole categorie foglia, con importi positivi o negativi.
+                    Inserisci istante, importo totale e descrizione; poi ripartisci su Fonti e Impieghi usando la tabella
+                    gerarchica (solo le voci foglia accettano un importo).
                   </p>
                 </div>
                 <button
@@ -676,116 +767,36 @@ export function TransactionManager({
 
               <div className="space-y-5">
                 {(["FONTI", "IMPIEGHI"] as TableSection[]).map((section) => {
-                  const allocations =
-                    section === "FONTI" ? form.fontiAllocations : form.impieghiAllocations;
+                  const roots = treeBySection[section];
+                  const expanded = expandedIdsBySection[section];
                   const total = totals[section];
+                  const amountMap = section === "FONTI" ? form.fontiLeafAmounts : form.impieghiLeafAmounts;
 
                   return (
-                    <div key={section} className="space-y-4 rounded-3xl border border-slate-200 p-5">
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div key={section} className="space-y-3 rounded-3xl border border-slate-200 p-4">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                           <h3 className="text-base font-semibold text-slate-900">
                             {section === "FONTI" ? "Fonti" : "Impieghi"}
                           </h3>
                           <p className="text-sm text-slate-600">
-                            {section === "FONTI"
-                              ? "Puoi lasciare vuota questa sezione oppure usare importi positivi/negativi per rappresentare entrate e spostamenti."
-                              : "Puoi lasciare vuota questa sezione oppure usare importi positivi/negativi per rappresentare uscite e spostamenti."}
+                            Stessa struttura della tavola: espandi i gruppi con la freccia, controlla il saldo
+                            cumulato e digita l&apos;importo solo sulle righe foglia (positivo o negativo).
                           </p>
                         </div>
-                        <div className="flex flex-wrap items-center gap-3">
-                          <div className="rounded-full bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700">
-                            {formatCurrencyFromCents(total)}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setForm((current) => ({
-                                ...current,
-                                [section === "FONTI" ? "fontiAllocations" : "impieghiAllocations"]: [
-                                  ...(section === "FONTI"
-                                    ? current.fontiAllocations
-                                    : current.impieghiAllocations),
-                                  { nodeId: "", amount: "" },
-                                ],
-                              }))
-                            }
-                            className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-slate-50"
-                          >
-                            <svg
-                              aria-hidden="true"
-                              viewBox="0 0 24 24"
-                              className="h-4 w-4"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            >
-                              <path d="M12 5v14" />
-                              <path d="M5 12h14" />
-                            </svg>
-                            <span>Aggiungi riga</span>
-                          </button>
+                        <div className="shrink-0 rounded-full bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700">
+                          Totale sezione: {formatCurrencyFromCents(total)}
                         </div>
                       </div>
-
-                      <div className="space-y-3">
-                        {allocations.map((allocation, index) => (
-                          <div
-                            key={`${section}-${allocation.nodeId}-${index}`}
-                            className="grid gap-3 rounded-2xl border border-slate-200 p-4 xl:grid-cols-[minmax(0,1fr)_180px_auto]"
-                          >
-                            <select
-                              value={allocation.nodeId}
-                              onChange={(event) =>
-                                updateAllocation(section, index, "nodeId", event.target.value)
-                              }
-                              className="min-w-0 rounded-2xl border border-slate-300 bg-white px-4 py-3 outline-none transition focus:border-slate-500"
-                            >
-                              <option value="">Seleziona sottocategoria</option>
-                              {leafOptionsBySection[section].map((node) => (
-                                <option key={node.id} value={node.id}>
-                                  {node.code} - {node.label} ({formatCurrencyFromCents(latestSnapshot[node.id] ?? 0)})
-                                </option>
-                              ))}
-                            </select>
-
-                            <input
-                              value={allocation.amount}
-                              onChange={(event) =>
-                                updateAllocation(section, index, "amount", event.target.value)
-                              }
-                              placeholder="es. -10.000,00 o 10.000,00"
-                              className="min-w-0 rounded-2xl border border-slate-300 bg-white px-4 py-3 outline-none transition focus:border-slate-500"
-                            />
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setForm((current) => ({
-                                  ...current,
-                                  [section === "FONTI" ? "fontiAllocations" : "impieghiAllocations"]:
-                                    (section === "FONTI"
-                                      ? current.fontiAllocations
-                                      : current.impieghiAllocations
-                                    ).length === 1
-                                      ? section === "FONTI"
-                                        ? current.fontiAllocations
-                                        : current.impieghiAllocations
-                                      : (section === "FONTI"
-                                          ? current.fontiAllocations
-                                          : current.impieghiAllocations
-                                        ).filter((_, allocationIndex) => allocationIndex !== index),
-                                }))
-                              }
-                              className="rounded-full bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700 hover:bg-rose-100"
-                            >
-                              Rimuovi
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+                      <AllocationTreeTable
+                        roots={roots}
+                        expandedIds={expanded}
+                        leafIds={leafIdsBySection[section]}
+                        latestSnapshot={latestSnapshot}
+                        amountByNodeId={amountMap}
+                        onToggleExpand={(nodeId) => toggleExpandSection(section, nodeId)}
+                        onAmountChange={(nodeId, value) => updateLeafAmount(section, nodeId, value)}
+                      />
                     </div>
                   );
                 })}
@@ -816,5 +827,151 @@ export function TransactionManager({
         </div>
       ) : null}
     </>
+  );
+}
+
+function AllocationTreeTable({
+  roots,
+  expandedIds,
+  leafIds,
+  latestSnapshot,
+  amountByNodeId,
+  onToggleExpand,
+  onAmountChange,
+}: {
+  roots: ValueTreeNode<ValueNode>[];
+  expandedIds: Set<string>;
+  leafIds: Set<string>;
+  latestSnapshot: Record<string, number>;
+  amountByNodeId: Record<string, string>;
+  onToggleExpand: (nodeId: string) => void;
+  onAmountChange: (nodeId: string, value: string) => void;
+}) {
+  const rows = useMemo(() => flattenVisibleTree(roots, expandedIds), [roots, expandedIds]);
+
+  return (
+    <div className="overflow-x-auto border border-slate-300 bg-white">
+      <table className="w-full min-w-[520px] border-collapse text-sm">
+        <thead>
+          <tr className="border-b border-slate-300 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <th className="w-10 border-r border-slate-200 px-0 py-2 text-center" scope="col">
+              <span className="sr-only">Espandi</span>
+            </th>
+            <th className="border-r border-slate-200 px-3 py-2" scope="col">
+              Codice
+            </th>
+            <th className="border-r border-slate-200 px-3 py-2" scope="col">
+              Voce
+            </th>
+            <th className="border-r border-slate-200 px-3 py-2 text-right" scope="col">
+              Saldo attuale
+            </th>
+            <th className="min-w-[10rem] px-3 py-2 text-right" scope="col">
+              Importo
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((node, rowIndex) => {
+            const isLeaf = leafIds.has(node.id);
+            const currMacro = macroCategoryCode(node.code);
+            const prevMacro = rowIndex > 0 ? macroCategoryCode(rows[rowIndex - 1]!.code) : null;
+            const dashedTop = isMacroBoundaryDashedTop(prevMacro, currMacro);
+
+            return (
+              <AllocationTreeRow
+                key={node.id}
+                node={node}
+                isLeaf={isLeaf}
+                dashedSectionTop={dashedTop}
+                saldoCents={latestSnapshot[node.id] ?? 0}
+                amountValue={amountByNodeId[node.id] ?? ""}
+                expanded={expandedIds.has(node.id)}
+                onToggleExpand={() => onToggleExpand(node.id)}
+                onAmountChange={(value) => onAmountChange(node.id, value)}
+              />
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AllocationTreeRow({
+  node,
+  isLeaf,
+  dashedSectionTop,
+  saldoCents,
+  amountValue,
+  expanded,
+  onToggleExpand,
+  onAmountChange,
+}: {
+  node: ValueTreeNode<ValueNode>;
+  isLeaf: boolean;
+  dashedSectionTop: boolean;
+  saldoCents: number;
+  amountValue: string;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onAmountChange: (value: string) => void;
+}) {
+  const hasChildren = node.children.length > 0;
+  const labelIndentPx = 12 + node.depth * 14;
+  const topCellClass = dashedSectionTop ? "border-t-2 border-t-dashed border-t-slate-500" : "";
+
+  return (
+    <tr className="border-b border-slate-200 odd:bg-white even:bg-slate-50/60 hover:bg-slate-100/80">
+      <td className={`border-r border-slate-200 px-0 py-1.5 align-middle text-center ${topCellClass}`}>
+        {hasChildren ? (
+          <button
+            type="button"
+            onClick={onToggleExpand}
+            aria-expanded={expanded}
+            aria-label={expanded ? "Comprimi sottovoci" : "Espandi sottovoci"}
+            className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-600 transition hover:bg-slate-200 hover:text-slate-900"
+          >
+            <span
+              className="inline-block text-xs transition-transform"
+              style={{ transform: expanded ? "rotate(90deg)" : "rotate(0deg)" }}
+              aria-hidden
+            >
+              ▶
+            </span>
+          </button>
+        ) : (
+          <span className="inline-block h-8 w-8" aria-hidden />
+        )}
+      </td>
+      <td className={`border-r border-slate-200 px-3 py-1.5 align-middle font-mono text-xs font-medium text-slate-700 tabular-nums ${topCellClass}`}>
+        {node.code}
+      </td>
+      <td
+        className={`border-r border-slate-200 py-1.5 pr-3 align-middle font-medium text-slate-900 ${topCellClass}`}
+        style={{ paddingLeft: labelIndentPx }}
+      >
+        {node.label}
+      </td>
+      <td
+        className={`border-r border-slate-200 px-3 py-1.5 text-right align-middle tabular-nums text-slate-700 ${topCellClass}`}
+      >
+        {formatCurrencyFromCents(saldoCents)}
+      </td>
+      <td className={`px-2 py-1 align-middle ${topCellClass}`}>
+        {isLeaf ? (
+          <input
+            inputMode="decimal"
+            value={amountValue}
+            onChange={(event) => onAmountChange(event.target.value)}
+            placeholder="—"
+            aria-label={`Importo per ${node.code} ${node.label}`}
+            className="w-full min-w-0 rounded border border-slate-300 bg-white px-2 py-1.5 text-right text-sm tabular-nums outline-none transition focus:border-slate-500"
+          />
+        ) : (
+          <span className="block px-2 py-1.5 text-right text-slate-400">—</span>
+        )}
+      </td>
+    </tr>
   );
 }

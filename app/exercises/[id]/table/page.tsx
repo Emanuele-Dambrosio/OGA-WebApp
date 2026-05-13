@@ -79,7 +79,11 @@ export default async function ExerciseTablePage(props: PageProps<"/exercises/[id
         </>
       }
     >
-      <LiveTableView nodes={nodes} transactions={transactions} />
+      <LiveTableView
+        key={nodes.map((node) => node.id).join("|")}
+        nodes={nodes}
+        transactions={transactions}
+      />
     </PageShell>
   );
 }

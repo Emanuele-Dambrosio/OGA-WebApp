@@ -138,6 +138,7 @@ export default async function ExerciseOverviewPage(props: PageProps<"/exercises/
         <div className="mt-6">
           {selectedView === "transactions" ? (
             <TransactionManager
+              key={openComposer ? "new-tx" : "tx-list"}
               exerciseId={exercise.id}
               initialNodes={initialNodes}
               initialTransactions={initialTransactions}
@@ -145,7 +146,11 @@ export default async function ExerciseOverviewPage(props: PageProps<"/exercises/
               showCreateButton={false}
             />
           ) : (
-            <LiveTableView nodes={initialNodes} transactions={initialTransactions} />
+            <LiveTableView
+              key={initialNodes.map((node) => node.id).join("|")}
+              nodes={initialNodes}
+              transactions={initialTransactions}
+            />
           )}
         </div>
 
