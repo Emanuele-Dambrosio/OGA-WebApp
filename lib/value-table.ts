@@ -9,7 +9,7 @@ export type ValueNode = Pick<
 
 export type TransactionWithAllocations = Pick<
   Transaction,
-  "id" | "sequence" | "description" | "amountCents"
+  "id" | "sequence" | "description" | "amountCents" | "kind"
 > & {
   date: Date | string;
   allocations: Array<{
@@ -50,7 +50,7 @@ export function deriveSortOrderFromCode(code: string) {
   return parseCode(code)[parseCode(code).length - 1] ?? 0;
 }
 
-function compareCodes(a: string, b: string) {
+export function compareCodes(a: string, b: string) {
   const left = parseCode(a);
   const right = parseCode(b);
   const max = Math.max(left.length, right.length);
@@ -230,7 +230,10 @@ export function buildSnapshots(
 
     steps.push({
       index: index + 1,
-      label: `Transazione ${transaction.sequence}`,
+      label:
+        transaction.kind === "ADJUSTMENT"
+          ? `Assestamento ${transaction.sequence}`
+          : `Transazione ${transaction.sequence}`,
       transactionId: transaction.id,
       description: transaction.description,
       date: transaction.date instanceof Date ? transaction.date.toISOString() : transaction.date,

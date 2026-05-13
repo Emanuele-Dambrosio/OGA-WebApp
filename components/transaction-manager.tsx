@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { TableSection } from "@prisma/client";
+import type { TableSection, TransactionKind } from "@prisma/client";
 import {
   formatCentsForInput,
   formatCurrencyFromCents,
@@ -31,6 +31,7 @@ type ExerciseNodeRecord = {
 type TransactionRecord = {
   id: string;
   sequence: number;
+  kind: TransactionKind;
   date: string;
   description: string;
   amountCents: number;
@@ -106,12 +107,18 @@ function isMacroBoundaryDashedTop(prevMacro: string | null, currMacro: string) {
 
 export function TransactionManager({
   exerciseId,
+  exercisePeriodId,
+  periodStatus,
+  periodYear,
   initialNodes,
   initialTransactions,
   initialOpenModal = false,
   showCreateButton = true,
 }: {
   exerciseId: string;
+  exercisePeriodId: string;
+  periodStatus: "OPEN" | "CLOSED";
+  periodYear: number;
   initialNodes: ExerciseNodeRecord[];
   initialTransactions: TransactionRecord[];
   initialOpenModal?: boolean;
@@ -174,6 +181,7 @@ export function TransactionManager({
     const snapshotInput = transactions.map((transaction) => ({
       id: transaction.id,
       sequence: transaction.sequence,
+      kind: transaction.kind,
       date: transaction.date,
       description: transaction.description,
       amountCents: transaction.amountCents,
@@ -247,7 +255,9 @@ export function TransactionManager({
   }, [isModalOpen]);
 
   async function refreshTransactions() {
-    const response = await fetch(`/api/exercises/${exerciseId}/transactions`);
+    const response = await fetch(
+      `/api/exercises/${exerciseId}/transactions?periodId=${encodeURIComponent(exercisePeriodId)}`,
+    );
     const payload = (await response.json()) as {
       transactions?: TransactionRecord[];
       error?: string;
@@ -384,6 +394,17 @@ export function TransactionManager({
       return;
     }
 
+    const existingKind = editingId
+      ? transactions.find((transaction) => transaction.id === editingId)?.kind
+      : undefined;
+    if (editingId && !existingKind) {
+      setError("Transazione non trovata.");
+      return;
+    }
+
+    const kind: TransactionKind =
+      editingId && existingKind ? existingKind : periodStatus === "OPEN" ? "ORDINARY" : "ADJUSTMENT";
+
     setIsSubmitting(true);
 
     try {
@@ -395,6 +416,8 @@ export function TransactionManager({
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
+            exercisePeriodId,
+            kind,
             date: form.date,
             description: form.description,
             amountCents,
@@ -479,7 +502,11 @@ export function TransactionManager({
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Transazioni inserite</h2>
             <p className="text-sm text-slate-600">
-              L&apos;ordine temporale della tavola live segue il numero progressivo di inserimento.
+              Anno contabile {periodYear}
+              {periodStatus === "CLOSED"
+                ? " · periodo chiuso: puoi aggiungere solo registrazioni di assestamento."
+                : " · periodo aperto: transazioni ordinarie."}
+              {" "}L&apos;ordine nella tavola dei valori segue il progressivo del periodo.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -527,12 +554,23 @@ export function TransactionManager({
                 </tr>
               </thead>
               <tbody>
-                {sortedTransactions.map((transaction) => (
-                  <tr key={transaction.id} className="border-t border-slate-200">
+                {sortedTransactions.map((transaction) => {
+                  const ordinaryLocked = periodStatus === "CLOSED" && transaction.kind === "ORDINARY";
+                  return (
+                    <tr key={transaction.id} className="border-t border-slate-200">
                     <td className="px-4 py-4 text-sm text-slate-700 whitespace-nowrap">
                       {formatDate(transaction.date)}
                     </td>
-                    <td className="px-4 py-4 text-sm text-slate-900">{transaction.description}</td>
+                    <td className="px-4 py-4 text-sm text-slate-900">
+                      <span className="inline-flex flex-wrap items-center gap-2">
+                        <span>{transaction.description}</span>
+                        {transaction.kind === "ADJUSTMENT" ? (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 ring-1 ring-amber-200">
+                            Assestamento
+                          </span>
+                        ) : null}
+                      </span>
+                    </td>
                     <td className="px-4 py-4 text-sm font-medium text-slate-900 whitespace-nowrap">
                       {formatCurrencyFromCents(transaction.amountCents)}
                     </td>
@@ -563,9 +601,14 @@ export function TransactionManager({
                         <button
                           type="button"
                           onClick={() => startEdit(transaction)}
+                          disabled={ordinaryLocked}
                           aria-label={`Modifica ${transaction.description}`}
-                          title="Modifica"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-700 transition hover:bg-slate-200"
+                          title={
+                            ordinaryLocked
+                              ? "Non modificabile dopo la chiusura del periodo"
+                              : "Modifica"
+                          }
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-700 transition hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <svg
                             aria-hidden="true"
@@ -584,9 +627,14 @@ export function TransactionManager({
                         <button
                           type="button"
                           onClick={() => handleDelete(transaction.id)}
+                          disabled={ordinaryLocked}
                           aria-label={`Elimina ${transaction.description}`}
-                          title="Elimina"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-rose-50 text-rose-700 transition hover:bg-rose-100"
+                          title={
+                            ordinaryLocked
+                              ? "Non eliminabile dopo la chiusura del periodo"
+                              : "Elimina"
+                          }
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-rose-50 text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <svg
                             aria-hidden="true"
@@ -608,7 +656,8 @@ export function TransactionManager({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -633,6 +682,7 @@ export function TransactionManager({
                 </h2>
                 <p className="text-sm leading-6 text-slate-600">
                   {selectedTransaction.description} · {formatDate(selectedTransaction.date)}
+                  {selectedTransaction.kind === "ADJUSTMENT" ? " · Assestamento" : ""}
                 </p>
               </div>
               <button
@@ -703,8 +753,11 @@ export function TransactionManager({
                     {editingId ? "Modifica transazione" : "Nuova transazione"}
                   </h2>
                   <p className="text-sm leading-6 text-slate-600">
-                    Inserisci istante, importo totale e descrizione; poi ripartisci su Fonti e Impieghi usando la tabella
-                    gerarchica (solo le voci foglia accettano un importo).
+                    Anno contabile {periodYear}: la data deve essere nello stesso anno.
+                    {periodStatus === "CLOSED" && !editingId
+                      ? " Il periodo e' chiuso: questa registrazione e' di assestamento o rettifica."
+                      : null}{" "}
+                    Inserisci importo totale e descrizione; poi ripartisci su Fonti e Impieghi (solo voci foglia).
                   </p>
                 </div>
                 <button

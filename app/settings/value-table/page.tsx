@@ -16,10 +16,7 @@ export default async function ValueTableSettingsPage() {
   }));
 
   return (
-    <PageShell
-      title="Tavola base globale"
-      description="Qui definisci la struttura da riusare nei nuovi esercizi: codici numerici, sezioni, gerarchie e ordine di visualizzazione."
-    >
+    <PageShell hideHeader>
       <TemplateEditor initialNodes={nodes} />
     </PageShell>
   );

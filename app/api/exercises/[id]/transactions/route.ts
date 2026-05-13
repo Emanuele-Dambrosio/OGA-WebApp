@@ -1,5 +1,9 @@
 import { db } from "@/lib/db";
 import { jsonError } from "@/lib/http";
+import {
+  assertKindAllowedForPeriodStatus,
+  assertTransactionDateMatchesPeriodYear,
+} from "@/lib/transaction-period";
 import { getLeafNodeIds } from "@/lib/value-table";
 import { transactionPayloadSchema } from "@/lib/validators";
 import type { ExerciseNode } from "@prisma/client";
@@ -16,18 +20,32 @@ async function getExerciseNodes(exerciseId: string) {
 }
 
 export async function GET(
-  _request: Request,
-  context: RouteContext<"/api/exercises/[id]/transactions">,
+  request: Request,
+  context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const periodId = new URL(request.url).searchParams.get("periodId");
+
+  if (!periodId?.trim()) {
+    return jsonError("Specifica il periodo contabile (periodId).");
+  }
+
   const exercise = await getExerciseNodes(id);
 
   if (!exercise) {
     return jsonError("Esercizio non trovato.", 404);
   }
 
+  const period = await db.exercisePeriod.findFirst({
+    where: { id: periodId, exerciseId: id },
+  });
+
+  if (!period) {
+    return jsonError("Periodo non trovato.", 404);
+  }
+
   const transactions = await db.transaction.findMany({
-    where: { exerciseId: id },
+    where: { exerciseId: id, exercisePeriodId: periodId },
     orderBy: { sequence: "asc" },
     include: {
       allocations: {
@@ -43,7 +61,7 @@ export async function GET(
 
 export async function POST(
   request: Request,
-  context: RouteContext<"/api/exercises/[id]/transactions">,
+  context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
   const exercise = await getExerciseNodes(id);
@@ -58,6 +76,25 @@ export async function POST(
   }
 
   const payload = payloadResult.data;
+  const period = await db.exercisePeriod.findFirst({
+    where: { id: payload.exercisePeriodId, exerciseId: id },
+  });
+
+  if (!period) {
+    return jsonError("Periodo non trovato o non appartiene a questo esercizio.", 404);
+  }
+
+  const kindError = assertKindAllowedForPeriodStatus(payload.kind, period.status);
+  if (kindError) {
+    return jsonError(kindError);
+  }
+
+  const txDate = new Date(payload.date);
+  const dateError = assertTransactionDateMatchesPeriodYear(txDate, period.year);
+  if (dateError) {
+    return jsonError(dateError);
+  }
+
   if (payload.fontiAllocations.length + payload.impieghiAllocations.length === 0) {
     return jsonError("Inserisci almeno una categoria per la transazione.");
   }
@@ -138,7 +175,7 @@ export async function POST(
   }
 
   const lastTransaction = await db.transaction.findFirst({
-    where: { exerciseId: id },
+    where: { exercisePeriodId: period.id },
     orderBy: { sequence: "desc" },
     select: { sequence: true },
   });
@@ -146,8 +183,10 @@ export async function POST(
   const transaction = await db.transaction.create({
     data: {
       exerciseId: id,
+      exercisePeriodId: period.id,
       sequence: (lastTransaction?.sequence ?? 0) + 1,
-      date: new Date(payload.date),
+      kind: payload.kind,
+      date: txDate,
       description: payload.description,
       amountCents: payload.amountCents,
       allocations: {

@@ -31,22 +31,6 @@ const sectionLabels: Record<TableSection, string> = {
   FONTI: "Fonti",
 };
 
-function collectParentIds(nodes: ValueTreeNode<ValueNode>[]) {
-  const set = new Set<string>();
-  const walk = (n: ValueTreeNode<ValueNode>) => {
-    if (n.children.length > 0) {
-      set.add(n.id);
-      for (const child of n.children) {
-        walk(child);
-      }
-    }
-  };
-  for (const n of nodes) {
-    walk(n);
-  }
-  return set;
-}
-
 function appendVisibleRows(
   node: ValueTreeNode<ValueNode>,
   totals: Record<string, number>,
@@ -113,9 +97,7 @@ export function LiveTableView({
     [currentTotals, tree],
   );
 
-  const expandableParentIds = useMemo(() => Array.from(collectParentIds(tree)).sort(), [tree]);
-
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set(expandableParentIds));
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
 
   return (
     <div className="space-y-4">
@@ -158,8 +140,8 @@ export function LiveTableView({
               <div className="border-b border-slate-300 bg-slate-100 px-3 py-2">
                 <h2 className="text-sm font-semibold text-slate-900">{sectionLabels[section]}</h2>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Vista a griglia: usa la colonna a sinistra per mostrare o nascondere le sottovoci. Le righe con
-                  importo zero restano nascoste salvo che una sottovoce abbia valore.
+                  All&apos;apertura le sottovoci sono nascoste: usa la freccia per espandere. Le voci a importo zero
+                  compaiono attenuate.
                 </p>
               </div>
 
@@ -169,12 +151,6 @@ export function LiveTableView({
                 <table className="w-full min-w-[400px] border-collapse text-sm">
                   <thead>
                     <tr className="border-b border-slate-300 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
-                      <th className="w-10 border-r border-slate-200 px-0 py-2 text-center" scope="col">
-                        <span className="sr-only">Espandi</span>
-                      </th>
-                      <th className="border-r border-slate-200 px-3 py-2" scope="col">
-                        Codice
-                      </th>
                       <th className="border-r border-slate-200 px-3 py-2" scope="col">
                         Voce
                       </th>
@@ -214,7 +190,7 @@ export function LiveTableView({
                   </tbody>
                   <tfoot>
                     <tr className="border-t-2 border-slate-400 bg-slate-100 font-semibold text-slate-900">
-                      <td colSpan={3} className="px-3 py-2">
+                      <td className="border-r border-slate-200 px-3 py-2">
                         Totale {sectionLabels[section]}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">
@@ -232,6 +208,10 @@ export function LiveTableView({
   );
 }
 
+/** Passo indentazione per livello; sulle foglie si riserva la larghezza del toggle per allineare il codice al genitore. */
+const TREE_INDENT_STEP_PX = 22;
+const TOGGLE_SLOT_PX = 28;
+
 function LiveTableRow({
   node,
   amountCents,
@@ -246,44 +226,56 @@ function LiveTableRow({
   onToggleExpand: () => void;
 }) {
   const hasChildren = node.children.length > 0;
-  const labelIndentPx = 12 + node.depth * 14;
+  const indentPx =
+    node.depth * TREE_INDENT_STEP_PX + (hasChildren ? 0 : TOGGLE_SLOT_PX);
   const topCellClass = dashedSectionTop ? "border-t-2 border-t-dashed border-t-slate-500" : "";
+  const isUnused = amountCents === 0;
+
+  const rowClass = isUnused
+    ? "border-b border-slate-200 bg-slate-300/35 text-slate-500 hover:bg-slate-300/45"
+    : "border-b border-slate-200 odd:bg-white even:bg-slate-50/60 hover:bg-slate-100/80 text-slate-900";
+
+  const voceMuted = isUnused ? "text-slate-500" : "text-slate-900";
+  const codeClass = isUnused
+    ? "font-mono text-xs font-medium tabular-nums text-slate-500"
+    : "font-mono text-xs font-medium tabular-nums text-slate-600";
 
   return (
-    <tr className="border-b border-slate-200 odd:bg-white even:bg-slate-50/60 hover:bg-slate-100/80">
-      <td
-        className={`border-r border-slate-200 px-0 py-1.5 align-middle text-center ${topCellClass}`}
-      >
-        {hasChildren ? (
-          <button
-            type="button"
-            onClick={onToggleExpand}
-            aria-expanded={expanded}
-            aria-label={expanded ? "Comprimi sottovoci" : "Espandi sottovoci"}
-            className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-600 transition hover:bg-slate-200 hover:text-slate-900"
-          >
-            <span
-              className="inline-block text-xs transition-transform"
-              style={{ transform: expanded ? "rotate(90deg)" : "rotate(0deg)" }}
-              aria-hidden
+    <tr className={rowClass}>
+      <td className={`border-r border-slate-200 py-1.5 pl-1 pr-3 align-middle ${topCellClass}`}>
+        <div
+          className={`flex min-h-8 items-center gap-1 ${voceMuted}`}
+          style={{ paddingLeft: indentPx }}
+        >
+          {hasChildren ? (
+            <button
+              type="button"
+              onClick={onToggleExpand}
+              aria-expanded={expanded}
+              aria-label={expanded ? "Comprimi sottovoci" : "Espandi sottovoci"}
+              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded transition hover:bg-slate-200/90 hover:text-slate-900 ${isUnused ? "text-slate-500" : "text-slate-600"}`}
             >
-              ▶
-            </span>
-          </button>
-        ) : (
-          <span className="inline-block h-8 w-8" aria-hidden />
-        )}
-      </td>
-      <td className={`border-r border-slate-200 px-3 py-1.5 align-middle font-mono text-xs font-medium text-slate-700 tabular-nums ${topCellClass}`}>
-        {node.code}
+              <span
+                className="inline-block text-xs transition-transform"
+                style={{ transform: expanded ? "rotate(90deg)" : "rotate(0deg)" }}
+                aria-hidden
+              >
+                ▶
+              </span>
+            </button>
+          ) : null}
+          <span className={`${codeClass} shrink-0`}>{node.code}</span>
+          <span className={`shrink-0 ${isUnused ? "text-slate-400" : "text-slate-300"}`} aria-hidden>
+            ·
+          </span>
+          <span className={`min-w-0 flex-1 font-medium leading-snug ${isUnused ? "text-slate-500" : "text-slate-900"}`}>
+            {node.label}
+          </span>
+        </div>
       </td>
       <td
-        className={`border-r border-slate-200 py-1.5 pr-3 align-middle font-medium text-slate-900 ${topCellClass}`}
-        style={{ paddingLeft: labelIndentPx }}
+        className={`px-3 py-1.5 text-right align-middle font-medium tabular-nums ${topCellClass} ${isUnused ? "text-slate-500" : "text-slate-900"}`}
       >
-        {node.label}
-      </td>
-      <td className={`px-3 py-1.5 text-right align-middle font-medium tabular-nums text-slate-900 ${topCellClass}`}>
         {formatCurrencyFromCents(amountCents)}
       </td>
     </tr>
